@@ -79,6 +79,16 @@ const plainOk = plainBlocks.length === 3 && plainBlocks.every((block) =>
 if (plainOk) { pass++; console.log('  ✓ plain-text callouts: all three carry Arial 12px'); }
 else { fail++; console.log('  ✗ plain-text callouts: Arial 12px'); failures.push(['plain-text callouts', plainCallouts]); }
 
+const labels = ['ADVERTENCIA:', 'Hinweis:', 'Importante:', 'Halimbawa:', 'Example:', '경고：'];
+const translated = c.convert(labels.map(label => label + ' Body').join('\n'), { useFallback: true }).html;
+const parsed = new c.window.DOMParser().parseFromString(translated, 'text/html');
+const quotes = [...parsed.querySelectorAll('blockquote')];
+const translatedOk = quotes.length === labels.length && quotes.every((quote, i) =>
+  quote.querySelector('strong')?.textContent === labels[i] && quote.textContent === labels[i] + ' Body'
+);
+if (translatedOk) { pass++; console.log('  ✓ plain-text multilingual callouts preserve each original label'); }
+else { fail++; failures.push(['plain-text multilingual callouts', translated]); }
+
 const headingsOnce = c.convert('<h2>Overview</h2><h3>Details</h3><h4>Step</h4>').html;
 const headingsTwice = c.convert(headingsOnce).html;
 if (normalize(headingsOnce) === normalize(headingsTwice)) { pass++; console.log('  ✓ heading levels survive reconversion'); }

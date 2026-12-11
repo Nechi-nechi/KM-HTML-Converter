@@ -22,6 +22,12 @@ The converter removes unnecessary Word-generated markup and outputs cleaner HTML
 
 The generated HTML uses simple formatting intended for Salesforce Knowledge source code, including Arial font styling, table borders, heading hierarchy, and readable paragraph formatting.
 
+### Multilingual callouts
+
+Start a paragraph with a supported label followed by `:` or `：`. The converter preserves the original label, capitalization, and spacing before the colon. All four callout types use a bold label in a blockquote. Warnings also use red text. A bullet or numbered list immediately after the callout stays inside it.
+
+Supported labels include English, Filipino, Spanish, French, German, Portuguese, Italian, Chinese, Japanese, and Korean forms. For example, `BABALA:`, `Nota:`, `Wichtig:`, and `範例：` are recognized. Matching uses an explicit list of labels, so other translations may need to be added.
+
 ### Table handling
 
 The tool preserves common table structures, including header rows, empty cells, uneven rows, nested tables, and merged cells where possible. Headers use centered bold white text on a navy background. Table width is set to 100% by default and can be adjusted by hand before copying. Arial 12px is defined once on each table. Cells retain compact inline borders and padding, with no repeated font declarations or vertical alignment.

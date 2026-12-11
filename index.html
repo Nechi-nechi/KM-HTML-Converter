@@ -2508,7 +2508,7 @@ function isSentinel(node) {
      node.getAttribute('data-code-block') === 'true');
 }
 
-/* Callout absorption: a Note:/Important:/Warning: paragraph followed directly
+/* Callout absorption: a recognized callout paragraph followed directly
    by bullet/number lists pulls those lists INTO its blockquote. Absorption
    takes consecutive lists only (real <ul>/<ol> or grouped data-list
    sentinels); the first non-list sibling — a new paragraph, an empty
@@ -2517,14 +2517,13 @@ function isSentinel(node) {
    inline text keeps its existing single-blockquote rendering (no wrapper).
    Runs AFTER the list-grouping passes so the lists already exist as units. */
 function groupNoteBlocks(body) {
-  const NOTE_RE = /^\s*(Note|Important|Warning):/i;
   const isListEl = (n) => n.nodeType === Node.ELEMENT_NODE &&
     (/^(ul|ol)$/i.test(n.tagName) || n.getAttribute('data-list') === 'true');
   Array.from(body.children).forEach(el => {
     const tag = el.tagName ? el.tagName.toLowerCase() : '';
     if ((tag !== 'p' && tag !== 'div') || isSentinel(el)) return;
     if (el.getAttribute('data-note-block') === 'true') return;
-    if (!NOTE_RE.test(el.textContent || '')) return;
+    if (!matchCallout(el.textContent)) return;
     // Look ahead: consecutive lists (whitespace between them is fine).
     const absorb = [];
     let sib = el.nextSibling;
@@ -3278,7 +3277,7 @@ function processNode(node, warnings) {
     // Callout + absorbed list(s): render the label paragraph as its normal
     // note blockquote, then move the list markup inside before the close.
     const label = node.firstElementChild;
-    const note = label ? buildNoteFromNode(label, cleanText(label.textContent), warnings) : null;
+    const note = label ? buildNoteFromNode(label, warnings) : null;
     if (!note) return processChildren(node, warnings);   // safety net
     let rest = '';
     Array.from(node.childNodes).forEach(gc => { if (gc !== label) rest += processNode(gc, warnings); });
@@ -3316,7 +3315,7 @@ function processNode(node, warnings) {
 
     // Note/Warning/Important detection: try DOM-aware version first so inline
     // markup in the remainder is preserved (Word Online uses bold spans).
-    const note = buildNoteFromNode(node, raw, warnings);
+    const note = buildNoteFromNode(node, warnings);
     if (note) return note;
 
     const lvl = detectHeadingLevel(node, tag);
@@ -3532,44 +3531,52 @@ function maxFontSize(node) {
 }
 
 /* ============================================================================
-   NOTE / IMPORTANT / WARNING
+   MULTILINGUAL CALLOUTS
    ============================================================================ */
-function buildNote(raw) {
-  const t = (raw || '').trimStart();
-  const defs = [
-    { re:/^Note:/i,      label:'Note:',      rep:`<${BOLD_TAG}>Note:</${BOLD_TAG}>` },
-    { re:/^Important:/i, label:'Important:', rep:`<${BOLD_TAG}>Important:</${BOLD_TAG}>` },
-    { re:/^Warning:/i,   label:'Warning:',   rep:`<${BOLD_TAG} style="color:#c00000;">Warning:</${BOLD_TAG}>` }
-  ];
-  for (const d of defs) {
-    if (d.re.test(t)) {
-      const rest = t.slice(d.label.length).trim();
-      return `<blockquote style="${SF_FONT}">${d.rep}${rest ? ' ' + esc(rest) : ''}</blockquote>\n`;
-    }
-  }
-  return null;
+// Explicit aliases keep ordinary sentences containing these words as prose.
+const calloutTypes = new Map();
+for (const [type, aliases] of Object.entries({
+  warning: ['Warning', 'Babala', 'Advertencia', 'Aviso', 'Avertissement', 'Warnung', 'Avvertenza', '警告', '경고'],
+  note: ['Note', 'Tandaan', 'Paalala', 'Nota', 'Remarque', 'Hinweis', '注', '注記', '注释', '註解', '참고'],
+  important: ['Important', 'Mahalaga', 'Importante', 'Wichtig', '重要', '중요'],
+  example: ['Example', 'Halimbawa', 'Ejemplo', 'Exemple', 'Beispiel', 'Exemplo', 'Esempio', '例', '示例', '範例', '예시', '예제']
+})) {
+  for (const alias of aliases) calloutTypes.set(alias.toLowerCase(), type);
 }
 
-// DOM-aware version: detects Note/Warning/Important from raw text but renders
-// the content after the label using processChildren so inline markup is kept.
-function buildNoteFromNode(node, raw, warnings) {
-  const t = (raw || '').trimStart();
-  const defs = [
-    { re:/^Note:/i,      label:'Note:',      rep:`<${BOLD_TAG}>Note:</${BOLD_TAG}>` },
-    { re:/^Important:/i, label:'Important:', rep:`<${BOLD_TAG}>Important:</${BOLD_TAG}>` },
-    { re:/^Warning:/i,   label:'Warning:',   rep:`<${BOLD_TAG} style="color:#c00000;">Warning:</${BOLD_TAG}>` }
-  ];
-  for (const d of defs) {
-    if (!d.re.test(t)) continue;
-    const fullInner = processChildren(node, warnings);
-    const labelEsc = esc(d.label);
-    let rest = fullInner
-      .replace(new RegExp(`^\\s*<(?:strong|b)[^>]*>\\s*${labelEsc.replace(':','\\:')}\\s*</(?:strong|b)>\\s*`, 'i'), '')
-      .replace(new RegExp(`^\\s*${labelEsc.replace(':','\\:')}\\s*`, 'i'), '')
-      .trim();
-    return `<blockquote style="${SF_FONT}">${d.rep}${rest ? ' ' + normalizeNbsp(rest) : ''}</blockquote>\n`;
+function matchCallout(text) {
+  const match = /^\s*(([^\s:：]+)[^\S\r\n]*[:：])/.exec(text);
+  if (!match) return null;
+  const type = calloutTypes.get(match[2].normalize('NFC').toLowerCase());
+  return type ? { type, label: match[1], end: match[0].length } : null;
+}
+
+function buildNoteFromNode(node, warnings) {
+  const marker = matchCallout(node.textContent);
+  if (!marker) return null;
+
+  // The marker may span several Word runs. Clone only the content after it,
+  // retaining any surrounding formatting that continues into the body.
+  const doc = node.ownerDocument;
+  const walker = doc.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  let offset = marker.end;
+  let endNode = walker.nextNode();
+  while (offset > endNode.length) {
+    offset -= endNode.length;
+    endNode = walker.nextNode();
   }
-  return null;
+  const range = doc.createRange();
+  range.selectNodeContents(node);
+  if (offset === endNode.length) {
+    while (endNode.parentNode !== node && !endNode.nextSibling) endNode = endNode.parentNode;
+    range.setStartAfter(endNode);
+  } else {
+    range.setStart(endNode, offset);
+  }
+  const body = normalizeNbsp(processChildren(range.cloneContents(), warnings)).trim();
+  const style = marker.type === 'warning' ? ' style="color:#c00000;"' : '';
+  const label = `<${BOLD_TAG}${style}>${esc(marker.label)}</${BOLD_TAG}>`;
+  return `<blockquote style="${SF_FONT}">${label}${body ? ' ' + body : ''}</blockquote>\n`;
 }
 
 /* ============================================================================
